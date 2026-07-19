@@ -18,7 +18,9 @@ import {
   Zap,
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SmoothPriceChart } from "@/components/smooth-price-chart";
 import { calculateQuoteMetrics, detectCurveFlags } from "@/lib/analytics";
+import type { PriceTick } from "@/lib/chart";
 import { getLocalSnapshots, loadPaperPortfolio, saveLocalSnapshot, savePaperPortfolio } from "@/lib/client-store";
 import { applyPaperTrade, markPortfolio } from "@/lib/paper";
 import { snapshotToCsv, snapshotToJson } from "@/lib/snapshot";
@@ -68,6 +70,7 @@ function downloadFile(filename: string, content: string, type: string) {
 
 function useCoinbaseTicker(active: boolean) {
   const [spot, setSpot] = useState<Record<Asset, number>>({ BTC: 0, ETH: 0 });
+  const [history, setHistory] = useState<Record<Asset, PriceTick[]>>({ BTC: [], ETH: [] });
   const [connected, setConnected] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
@@ -90,7 +93,16 @@ function useCoinbaseTicker(active: boolean) {
               const asset = ticker.product_id === "BTC-USD" ? "BTC" : ticker.product_id === "ETH-USD" ? "ETH" : null;
               const price = Number(ticker.price);
               if (asset && Number.isFinite(price)) {
+                const now = Date.now();
                 setSpot((current) => ({ ...current, [asset]: price }));
+                setHistory((current) => {
+                  const next = [...current[asset]];
+                  const last = next.at(-1);
+                  const point = { time: now, price };
+                  if (last && now - last.time < 800) next[next.length - 1] = point;
+                  else next.push(point);
+                  return { ...current, [asset]: next.slice(-900) };
+                });
                 setUpdatedAt(new Date().toISOString());
               }
             }
@@ -113,7 +125,7 @@ function useCoinbaseTicker(active: boolean) {
     };
   }, [active]);
 
-  return { spot, connected, updatedAt };
+  return { spot, history, connected, updatedAt };
 }
 
 export function Dashboard() {
@@ -135,7 +147,7 @@ export function Dashboard() {
   const [tradeShares, setTradeShares] = useState("100");
   const [snapshotCount, setSnapshotCount] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
-  const { spot, connected: coinbaseConnected, updatedAt: spotUpdatedAt } = useCoinbaseTicker(running);
+  const { spot, history, connected: coinbaseConnected, updatedAt: spotUpdatedAt } = useCoinbaseTicker(running);
 
   const refresh = useCallback(async () => {
     abortRef.current?.abort();
@@ -336,6 +348,13 @@ export function Dashboard() {
             </div>
             <div className="view-switch"><button className={view === "matrix" ? "selected" : ""} onClick={() => setView("matrix")}>Curve matrix</button><button className={view === "analytics" ? "selected" : ""} onClick={() => setView("analytics")}>Analytics</button></div>
           </div>
+
+          <SmoothPriceChart
+            asset={activeAsset}
+            connected={coinbaseConnected}
+            spot={spot[activeAsset]}
+            ticks={history[activeAsset]}
+          />
 
           <div className="status-line">
             <span className={running ? "status-dot live" : "status-dot"} />
